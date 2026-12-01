@@ -1,3 +1,4 @@
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
 #include "tx_ultimate_touch.h"
 
@@ -7,6 +8,12 @@ namespace esphome
     {
         static const char *TAG = "tx_ultimate_touch";
 
+        static const uint8_t HEADER_BYTE_1 = 0xAA;
+        static const uint8_t HEADER_BYTE_2 = 0x55;
+        static const uint8_t FRAME_MIN_SIZE = 6;
+        static const uint32_t FRAME_IDLE_TIMEOUT_MS = 20;
+        static const uint32_t FRAME_GAP_TIMEOUT_MS = 250;
+
         void TxUltimateTouch::setup()
         {
             ESP_LOGI("log", "%s", "Tx Ultimate Touch is initialized");
@@ -14,35 +21,74 @@ namespace esphome
 
         void TxUltimateTouch::loop()
         {
-            bool found = false;
-
-            int bytes[15] = {};
-            int byte = -1;
-            int i = 0;
-
-            while (this->available())
+            uint8_t byte;
+            while (this->available() && this->read_byte(&byte))
             {
-                byte = this->read();
-                if (byte == 170)
+                const uint32_t now = millis();
+                const bool contiguous = (now - this->last_byte_ms_) < FRAME_GAP_TIMEOUT_MS;
+
+                if (!contiguous && this->frame_size_ > 0)
                 {
-                    handle_touch(bytes);
-                    i = 0;
+                    this->finish_frame_();
                 }
 
-                bytes[i] = byte;
+                const bool header = contiguous && this->previous_byte_ == HEADER_BYTE_1 && byte == HEADER_BYTE_2;
+                this->previous_byte_ = byte;
+                this->last_byte_ms_ = now;
 
-                i++;
-
-                if (byte != 0)
+                if (header)
                 {
-                    found = true;
+                    if (this->frame_size_ > 0)
+                    {
+                        this->frame_size_--;
+                        this->finish_frame_();
+                    }
+                    this->frame_[0] = HEADER_BYTE_1;
+                    this->frame_[1] = HEADER_BYTE_2;
+                    this->frame_size_ = 2;
+                    continue;
                 }
-            };
 
-            if (found)
-            {
-                handle_touch(bytes);
+                if (this->frame_size_ >= FRAME_DECODE_SIZE)
+                {
+                    this->finish_frame_();
+                }
+
+                if (this->frame_size_ == 0)
+                {
+                    continue;
+                }
+
+                this->frame_[this->frame_size_++] = byte;
+
+                if (this->frame_size_ >= FRAME_DECODE_SIZE && byte != HEADER_BYTE_1)
+                {
+                    this->finish_frame_();
+                }
             }
+
+            if (this->frame_size_ > 0 && (millis() - this->last_byte_ms_) >= FRAME_IDLE_TIMEOUT_MS)
+            {
+                this->finish_frame_();
+            }
+        }
+
+        void TxUltimateTouch::finish_frame_()
+        {
+            if (this->frame_size_ >= FRAME_MIN_SIZE)
+            {
+                int bytes[FRAME_HANDLE_SIZE] = {};
+                for (uint8_t i = 0; i < this->frame_size_; i++)
+                {
+                    bytes[i] = this->frame_[i];
+                }
+                this->handle_touch(bytes);
+            }
+            else
+            {
+                ESP_LOGV(TAG, "Discarded incomplete frame (%u bytes)", (unsigned) this->frame_size_);
+            }
+            this->frame_size_ = 0;
         }
 
         void TxUltimateTouch::handle_touch(int bytes[])

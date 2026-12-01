@@ -4,9 +4,6 @@
 #include "esphome/core/component.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/components/uart/uart_component.h"
-#include "esphome/components/binary_sensor/binary_sensor.h"
-#include "esphome/components/switch/switch.h"
-#include "esphome/components/light/addressable_light.h"
 
 namespace esphome
 {
@@ -47,13 +44,22 @@ namespace esphome
             void dump_config() override;
 
         protected:
+            static constexpr uint8_t FRAME_DECODE_SIZE = 7;
+            static constexpr uint8_t FRAME_HANDLE_SIZE = 15;
+
             void send_touch_(TouchPoint tp);
             void handle_touch(int bytes[]);
+            void finish_frame_();
 
             TouchPoint get_touch_point(int bytes[]);
             bool is_valid_data(int bytes[]);
             int get_x_touch_position(int bytes[]);
             int get_touch_state(int bytes[]);
+
+            uint8_t frame_[FRAME_DECODE_SIZE] = {};
+            uint8_t frame_size_ = 0;
+            int previous_byte_ = -1;
+            uint32_t last_byte_ms_ = 0;
 
             Trigger<TouchPoint> touch_trigger_;
             Trigger<TouchPoint> release_trigger_;

@@ -12,6 +12,7 @@ substitutions:
 
   vibra_time: 150ms
   button_on_time: 500ms
+  long_press_time: 1s
 
   button_brightness: "0.7"
   button_color: "{0,0,100}"
@@ -140,6 +141,10 @@ external_components:
 
 
 globals:
+  - id: touch_done
+    type: bool
+    restore_value: no
+    initial_value: "false"
   - id: nightlight_color
     type: int [3]
     restore_value: no
@@ -300,8 +305,13 @@ switch:
     name: "${friendly_name} Vibration"
     restore_mode: ALWAYS_OFF
     on_turn_on:
-      - delay: ${vibra_time}
-      - switch.turn_off: vibra
+      - delay: 1s
+      - if:
+          condition:
+            not:
+              script.is_running: buzz
+          then:
+            - switch.turn_off: vibra
 
   - platform: gpio
     id: pa_power
@@ -471,68 +481,105 @@ tx_ultimate_touch:
   uart: my_uart
 
   on_press:
+    - globals.set:
+        id: touch_done
+        value: "false"
+
     - script.execute: led_on_touch
+
+    - script.execute: hold_timer
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_press", "Touch Position: %d / State: %d", touch.x, touch.state);
 
   on_release:
-    - script.execute:
-        id: handle_release
-        pos: !lambda "return touch.x;"
+    - if:
+        condition:
+          lambda: "return !id(touch_done);"
+        then:
+          - script.execute: touch_finish
 
-    - switch.turn_on: vibra
+          - script.execute:
+              id: handle_release
+              pos: !lambda "return touch.x;"
+
+          - script.execute: buzz
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_release", "Release Position: %d / State: %d", touch.x, touch.state);
 
   on_swipe_left:
-    - script.execute: led_on_swipe_left
+    - if:
+        condition:
+          lambda: "return !id(touch_done);"
+        then:
+          - script.execute: touch_finish
 
-    - switch.turn_on: vibra
+          - script.execute: led_on_swipe_left
 
-    - binary_sensor.template.publish:
-        id: swipe_left
-        state: ON
+          - script.execute: buzz
+
+          - binary_sensor.template.publish:
+              id: swipe_left
+              state: ON
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_swipe_left", "Swipe Left Position: %d / State: %d", touch.x, touch.state);
 
   on_swipe_right:
-    - script.execute: led_on_swipe_right
+    - if:
+        condition:
+          lambda: "return !id(touch_done);"
+        then:
+          - script.execute: touch_finish
 
-    - switch.turn_on: vibra
+          - script.execute: led_on_swipe_right
 
-    - binary_sensor.template.publish:
-        id: swipe_right
-        state: ON
+          - script.execute: buzz
+
+          - binary_sensor.template.publish:
+              id: swipe_right
+              state: ON
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_swipe_right", "Swipe Right Position: %d / State: %d", touch.x, touch.state);
 
   on_full_touch_release:
-    - script.execute: led_on_full_touch
+    - if:
+        condition:
+          lambda: "return !id(touch_done);"
+        then:
+          - script.execute: touch_finish
 
-    - switch.turn_on: vibra
+          - script.execute: led_on_full_touch
 
-    - binary_sensor.template.publish:
-        id: multi_touch
-        state: ON
+          - script.execute: buzz
+
+          - binary_sensor.template.publish:
+              id: multi_touch
+              state: ON
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_full_touch_release", "Full Touch Release Position: %d / State: %d", touch.x, touch.state);
 
   on_long_touch_release:
-    - script.execute: led_on_long_touch
+    - if:
+        condition:
+          lambda: "return !id(touch_done);"
+        then:
+          - script.execute: touch_finish
 
-    - switch.turn_on: vibra
+          - script.execute: led_on_long_touch
 
-    - binary_sensor.template.publish:
-        id: long_press
-        state: ON
+          - script.execute: buzz
+
+          - binary_sensor.template.publish:
+              id: long_press
+              state: ON
 
     - lambda: >
         ESP_LOGD("tx_ultimate_touch.on_long_touch_release", "Long Touch Release Position: %d / State: %d", touch.x, touch.state);
+
 
 time:
   - platform: homeassistant
@@ -552,6 +599,33 @@ sun:
 
 
 script:
+  - id: buzz
+    mode: restart
+    then:
+      - switch.turn_on: vibra
+      - delay: ${vibra_time}
+      - switch.turn_off: vibra
+
+  - id: hold_timer
+    mode: restart
+    then:
+      - delay: ${long_press_time}
+      - globals.set:
+          id: touch_done
+          value: "true"
+      - script.execute: led_on_long_touch
+      - script.execute: buzz
+      - binary_sensor.template.publish:
+          id: long_press
+          state: ON
+
+  - id: touch_finish
+    then:
+      - script.stop: hold_timer
+      - globals.set:
+          id: touch_done
+          value: "true"
+
   - id: refresh_nightlight
     mode: restart
     then:
